@@ -110,6 +110,8 @@ async function refreshAdminAccounts() {
         return `<li class="account-card">
           <div class="account-card-main">
             <span>${escapeText(account.displayName)}</span>
+            <code>username: ${escapeText(account.username || account.displayName)}</code>
+            <code>password: ${escapeText(account.password || "")}</code>
             <small>${status.map(escapeText).join(" / ")}</small>
           </div>
           <div class="account-actions">

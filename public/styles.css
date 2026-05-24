@@ -529,6 +529,17 @@ h2 {
   max-width: 620px;
 }
 
+.landing-copy {
+  display: grid;
+  gap: 6px;
+  padding-bottom: 8px;
+}
+
+.landing-copy h2 {
+  color: color-mix(in srgb, var(--accent-secondary) 42%, var(--text-primary));
+  font-size: clamp(1.25rem, 3vw, 2rem);
+}
+
 label {
   color: var(--text-secondary);
   font-size: 0.78rem;
@@ -681,6 +692,19 @@ button.secondary {
   color: var(--text-primary);
   font-size: 1rem;
   font-weight: 700;
+}
+
+.account-card-main code {
+  width: fit-content;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  border: 1px solid rgba(var(--accent-primary-rgb), 0.12);
+  border-radius: 999px;
+  padding: 4px 8px;
+  color: var(--accent-primary);
+  background: rgba(var(--accent-primary-rgb), 0.08);
+  font-family: "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+  font-size: 0.75rem;
 }
 
 .account-actions {

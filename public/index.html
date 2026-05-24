@@ -23,13 +23,17 @@
 
         <section id="join-panel" class="join-panel">
           <form id="join-form" class="join-form">
-            <label for="name">Display name</label>
-            <div class="join-row">
-              <input id="name" name="name" maxlength="24" autocomplete="name" required />
-              <button type="submit">Join</button>
+            <div class="landing-copy">
+              <p class="eyebrow">Secure profile gateway</p>
+              <h2>Create Your Profile</h2>
             </div>
-            <label for="access-code">Access code</label>
-            <input id="access-code" name="access-code" type="password" autocomplete="current-password" />
+            <label for="name">Username</label>
+            <div class="join-row">
+              <input id="name" name="name" maxlength="24" autocomplete="username" required />
+              <button type="submit">Enter</button>
+            </div>
+            <label for="access-code">Password</label>
+            <input id="access-code" name="access-code" type="password" autocomplete="current-password" required />
             <details class="admin-access">
               <summary>Admin profile</summary>
               <label for="admin-code">Admin code</label>

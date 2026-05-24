@@ -96,6 +96,7 @@ async function loadDb() {
     for (const account of db.accounts) {
       account.muted = Boolean(account.muted);
       account.silenced = Boolean(account.silenced);
+      account.password = String(account.password || "");
     }
   } catch (error) {
     if (error.code !== "ENOENT") {
@@ -189,7 +190,9 @@ function listAccounts() {
   return db.accounts
     .map((account) => ({
       id: account.id,
+      username: account.nameKey,
       displayName: account.displayName,
+      password: account.password || "",
       role: account.role,
       muted: Boolean(account.muted),
       silenced: Boolean(account.silenced),
@@ -204,23 +207,24 @@ async function authenticateAccount({ name, accessCode, adminCode }) {
   const normalizedAdminCode = cleanCode(adminCode);
   const normalizedAccessCode = cleanCode(accessCode);
   const adminLogin = normalizedAdminCode === ADMIN_CODE;
-  const credential = adminLogin ? normalizedAdminCode : normalizedAccessCode;
+  const credential = normalizedAccessCode || (adminLogin ? normalizedAdminCode : "");
 
   if (!credential) {
-    throw Object.assign(new Error("Enter an access code to save or unlock this profile."), { status: 400 });
+    throw Object.assign(new Error("Enter a password to save or unlock this profile."), { status: 400 });
   }
 
   const key = accountKey(name);
   const existing = db.accounts.find((account) => account.nameKey === key);
   if (existing) {
     if (!verifyCredential(credential, existing.credentialHash)) {
-      throw Object.assign(new Error("Access code does not match this profile."), { status: 401 });
+      throw Object.assign(new Error("Password does not match this profile."), { status: 401 });
     }
     if (existing.silenced && !adminLogin) {
       throw Object.assign(new Error("This account is silenced by admin."), { status: 403 });
     }
 
     existing.displayName = name;
+    existing.password = credential;
     existing.role = adminLogin || existing.role === "admin" ? "admin" : "member";
     existing.lastLoginAt = nowIso();
     await saveDb();
@@ -231,6 +235,7 @@ async function authenticateAccount({ name, accessCode, adminCode }) {
     id: crypto.randomUUID(),
     nameKey: key,
     displayName: name,
+    password: credential,
     role: adminLogin ? "admin" : "member",
     muted: false,
     silenced: false,
