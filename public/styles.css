@@ -565,6 +565,35 @@ select {
   outline: none;
 }
 
+input[type="checkbox"] {
+  width: 18px;
+  min-height: 18px;
+  accent-color: var(--accent-primary);
+}
+
+input[type="range"] {
+  min-height: 28px;
+  padding: 0;
+  accent-color: var(--accent-primary);
+  background: transparent;
+}
+
+.toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 44px;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  padding: 0 13px;
+  background: rgba(10, 15, 10, 0.72);
+}
+
+:root[data-mode="light"] .toggle-row {
+  background: rgba(255, 255, 255, 0.86);
+}
+
 :root[data-mode="light"] input,
 :root[data-mode="light"] select {
   background: rgba(255, 255, 255, 0.86);

@@ -19,15 +19,22 @@ const adminDashboardList = document.querySelector("#admin-dashboard-list");
 const messages = document.querySelector("#messages");
 const modeSelect = document.querySelector("#mode-select");
 const themeSelect = document.querySelector("#theme-select");
+const soundEnabledInput = document.querySelector("#sound-enabled");
+const soundVolumeInput = document.querySelector("#sound-volume");
 const binaryBackdrop = document.querySelector("#binary-backdrop");
 
 let joined = false;
 let currentUserId = null;
 let currentRole = "member";
+let audioContext = null;
+let audioUnlocked = false;
+let initialStateLoaded = false;
 const seenMessages = new Set();
 const themeIds = new Set([...themeSelect.options].map((option) => option.value));
 const savedMode = localStorage.getItem("lounge-mode") || "dark";
 const savedTheme = themeIds.has(localStorage.getItem("lounge-theme")) ? localStorage.getItem("lounge-theme") : "emerald-static";
+const savedSoundEnabled = localStorage.getItem("lounge-sound-enabled") === "true";
+const savedSoundVolume = localStorage.getItem("lounge-sound-volume") || "45";
 
 function applyPreferences() {
   document.documentElement.dataset.mode = modeSelect.value;
@@ -38,9 +45,86 @@ function applyPreferences() {
 
 modeSelect.value = savedMode;
 themeSelect.value = savedTheme;
+soundEnabledInput.checked = savedSoundEnabled;
+soundVolumeInput.value = savedSoundVolume;
 applyPreferences();
 modeSelect.addEventListener("change", applyPreferences);
 themeSelect.addEventListener("change", applyPreferences);
+
+function applySoundPreferences() {
+  localStorage.setItem("lounge-sound-enabled", String(soundEnabledInput.checked));
+  localStorage.setItem("lounge-sound-volume", soundVolumeInput.value);
+  if (soundEnabledInput.checked) {
+    unlockAudio();
+    playTone("enable");
+  }
+}
+
+soundEnabledInput.addEventListener("change", applySoundPreferences);
+soundVolumeInput.addEventListener("input", applySoundPreferences);
+
+function unlockAudio() {
+  if (!audioContext) {
+    const AudioContextConstructor = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContextConstructor) {
+      return;
+    }
+    audioContext = new AudioContextConstructor();
+  }
+  if (audioContext.state === "suspended") {
+    audioContext.resume();
+  }
+  audioUnlocked = true;
+}
+
+function playTone(type) {
+  if (!soundEnabledInput.checked || !audioUnlocked) {
+    return;
+  }
+
+  const context = audioContext;
+  if (!context) {
+    return;
+  }
+
+  const volume = Number(soundVolumeInput.value || 45) / 100;
+  const patterns = {
+    enable: [660, 880],
+    send: [420],
+    message: [740, 980],
+    system: [260, 390],
+    admin: [180, 240, 360],
+    error: [160, 120]
+  };
+  const notes = patterns[type] || patterns.message;
+  const start = context.currentTime;
+
+  notes.forEach((frequency, index) => {
+    const oscillator = context.createOscillator();
+    const gain = context.createGain();
+    const noteStart = start + index * 0.08;
+    oscillator.type = type === "admin" ? "sawtooth" : "sine";
+    oscillator.frequency.setValueAtTime(frequency, noteStart);
+    gain.gain.setValueAtTime(0.0001, noteStart);
+    gain.gain.exponentialRampToValueAtTime(Math.max(0.0001, volume * 0.08), noteStart + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.0001, noteStart + 0.16);
+    oscillator.connect(gain).connect(context.destination);
+    oscillator.start(noteStart);
+    oscillator.stop(noteStart + 0.18);
+  });
+}
+
+["pointerdown", "keydown"].forEach((eventName) => {
+  window.addEventListener(
+    eventName,
+    () => {
+      if (soundEnabledInput.checked) {
+        unlockAudio();
+      }
+    },
+    { once: true }
+  );
+});
 
 function createBinaryBackdrop() {
   if (!binaryBackdrop) {
@@ -198,11 +282,22 @@ function appendMessage(message) {
 
   messages.append(item);
   messages.scrollTop = messages.scrollHeight;
+
+  if (initialStateLoaded) {
+    if (message.type === "system") {
+      playTone(message.text?.includes("admin") || message.text?.includes("removed") ? "admin" : "system");
+    } else if (message.userId === currentUserId) {
+      playTone("send");
+    } else {
+      playTone("message");
+    }
+  }
 }
 
 function renderState(state) {
   renderPresence(state);
   state.messages.forEach(appendMessage);
+  initialStateLoaded = true;
 }
 
 joinForm.addEventListener("submit", async (event) => {
@@ -239,6 +334,7 @@ messageForm.addEventListener("submit", async (event) => {
     });
   } catch (error) {
     joinError.textContent = error.message;
+    playTone("error");
   }
 });
 
@@ -262,8 +358,10 @@ adminUserList.addEventListener("click", async (event) => {
       body: JSON.stringify({ userId: button.dataset.removeUser })
     });
     renderState(state);
+    playTone("admin");
   } catch (error) {
     joinError.textContent = error.message;
+    playTone("error");
   }
 });
 
@@ -280,6 +378,7 @@ adminDashboardList.addEventListener("click", async (event) => {
       });
       renderState(state);
       await refreshAdminAccounts();
+      playTone("admin");
       return;
     }
 
@@ -293,6 +392,7 @@ adminDashboardList.addEventListener("click", async (event) => {
       });
       renderState(state);
       await refreshAdminAccounts();
+      playTone("admin");
       return;
     }
 
@@ -306,10 +406,12 @@ adminDashboardList.addEventListener("click", async (event) => {
       });
       renderState(state);
       await refreshAdminAccounts();
+      playTone("admin");
       return;
     }
   } catch (error) {
     joinError.textContent = error.message;
+    playTone("error");
     return;
   }
 });
