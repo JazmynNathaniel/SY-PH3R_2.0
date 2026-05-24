@@ -1,25 +1,33 @@
 import crypto from "node:crypto";
 import "dotenv/config";
+import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { neon } from "@neondatabase/serverless";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const publicDir = path.join(__dirname, "public");
-const dataDir = process.env.DATA_DIR || path.join(__dirname, "data");
-const dbPath = path.join(dataDir, "db.json");
 
 const PORT = Number(process.env.PORT || 3000);
 const MAX_USERS = 6;
 const ADMIN_CODE = process.env.ADMIN_CODE || "082368";
 const USER_TTL_MS = 45_000;
 const MESSAGE_LIMIT = 100;
+const DB_KEY = process.env.DB_KEY || "lounge";
+const DATABASE_URL = process.env.DATABASE_URL || process.env.POSTGRES_URL;
 
-const users = new Map();
-const messages = [];
-const clients = new Set();
-let db = { accounts: [] };
+if (!DATABASE_URL) {
+  throw new Error("DATABASE_URL or POSTGRES_URL is required for Neon-backed storage.");
+}
+
+const sql = neon(DATABASE_URL);
+
+const defaultDb = {
+  accounts: [],
+  users: [],
+  messages: []
+};
 
 const mimeTypes = {
   ".html": "text/html; charset=utf-8",
@@ -53,63 +61,9 @@ function getSessionId(req, res) {
   return sid;
 }
 
-function activeUsers() {
-  const cutoff = Date.now() - USER_TTL_MS;
-  for (const [sid, user] of users) {
-    if (user.lastSeen < cutoff) {
-      users.delete(sid);
-      broadcast("presence", snapshot());
-    }
-  }
-
-  return [...users.values()].sort((a, b) => a.joinedAt - b.joinedAt);
-}
-
-function snapshot() {
-  const active = activeUsers();
-  return {
-    maxUsers: MAX_USERS,
-    activeCount: active.length,
-    users: active.map((user) => ({
-      id: user.id,
-      name: user.name,
-      role: user.role,
-      muted: user.muted,
-      silenced: user.silenced,
-      joinedAt: new Date(user.joinedAt).toISOString()
-    })),
-    messages
-  };
-}
-
 function sendJson(res, status, body) {
   res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
   res.end(JSON.stringify(body));
-}
-
-async function loadDb() {
-  await mkdir(dataDir, { recursive: true });
-  try {
-    db = JSON.parse(await readFile(dbPath, "utf8"));
-    if (!Array.isArray(db.accounts)) {
-      db.accounts = [];
-    }
-    for (const account of db.accounts) {
-      account.muted = Boolean(account.muted);
-      account.silenced = Boolean(account.silenced);
-      account.password = String(account.password || "");
-    }
-  } catch (error) {
-    if (error.code !== "ENOENT") {
-      throw error;
-    }
-    await saveDb();
-  }
-}
-
-async function saveDb() {
-  await mkdir(dataDir, { recursive: true });
-  await writeFile(dbPath, `${JSON.stringify(db, null, 2)}\n`);
 }
 
 async function readJson(req) {
@@ -125,23 +79,46 @@ async function readJson(req) {
   return JSON.parse(Buffer.concat(chunks).toString("utf8"));
 }
 
-function broadcast(type, payload) {
-  const frame = `event: ${type}\ndata: ${JSON.stringify(payload)}\n\n`;
-  for (const res of clients) {
-    res.write(frame);
-  }
+async function ensureSchema() {
+  await sql`
+    CREATE TABLE IF NOT EXISTS app_state (
+      key TEXT PRIMARY KEY,
+      data JSONB NOT NULL,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `;
 }
 
-function addSystemMessage(text) {
-  const message = {
-    id: crypto.randomUUID(),
-    type: "system",
-    text,
-    createdAt: nowIso()
-  };
-  messages.push(message);
-  messages.splice(0, Math.max(0, messages.length - MESSAGE_LIMIT));
-  broadcast("message", message);
+function normalizeDb(value) {
+  const db = { ...defaultDb, ...(value || {}) };
+  db.accounts = Array.isArray(db.accounts) ? db.accounts : [];
+  db.users = Array.isArray(db.users) ? db.users : [];
+  db.messages = Array.isArray(db.messages) ? db.messages : [];
+
+  for (const account of db.accounts) {
+    account.muted = Boolean(account.muted);
+    account.silenced = Boolean(account.silenced);
+    account.password = String(account.password || "");
+  }
+
+  return db;
+}
+
+async function loadDb() {
+  await ensureSchema();
+  const rows = await sql`SELECT data FROM app_state WHERE key = ${DB_KEY} LIMIT 1`;
+  return normalizeDb(rows[0]?.data || defaultDb);
+}
+
+async function saveDb(db) {
+  const body = JSON.stringify(normalizeDb(db));
+  await ensureSchema();
+  await sql`
+    INSERT INTO app_state (key, data, updated_at)
+    VALUES (${DB_KEY}, ${body}::jsonb, NOW())
+    ON CONFLICT (key)
+    DO UPDATE SET data = EXCLUDED.data, updated_at = NOW()
+  `;
 }
 
 function cleanName(value) {
@@ -155,10 +132,6 @@ function cleanMessage(value) {
   return String(value || "")
     .trim()
     .slice(0, 500);
-}
-
-function isAdmin(sid) {
-  return users.get(sid)?.role === "admin";
 }
 
 function cleanCode(value) {
@@ -186,8 +159,49 @@ function verifyCredential(value, storedHash) {
   return expected.length === actual.length && crypto.timingSafeEqual(expected, actual);
 }
 
-function listAccounts() {
-  const activeAccountIds = new Set([...users.values()].map((user) => user.accountId));
+function pruneUsers(db) {
+  const cutoff = Date.now() - USER_TTL_MS;
+  db.users = db.users.filter((user) => user.lastSeen >= cutoff);
+}
+
+function activeUsers(db) {
+  pruneUsers(db);
+  return db.users.sort((a, b) => a.joinedAt - b.joinedAt);
+}
+
+function snapshot(db) {
+  const active = activeUsers(db);
+  return {
+    maxUsers: MAX_USERS,
+    activeCount: active.length,
+    users: active.map((user) => ({
+      id: user.id,
+      name: user.name,
+      role: user.role,
+      muted: user.muted,
+      silenced: user.silenced,
+      joinedAt: new Date(user.joinedAt).toISOString()
+    })),
+    messages: db.messages
+  };
+}
+
+function addSystemMessage(db, text) {
+  db.messages.push({
+    id: crypto.randomUUID(),
+    type: "system",
+    text,
+    createdAt: nowIso()
+  });
+  db.messages.splice(0, Math.max(0, db.messages.length - MESSAGE_LIMIT));
+}
+
+function isAdmin(db, sid) {
+  return db.users.find((user) => user.id === sid)?.role === "admin";
+}
+
+function listAccounts(db) {
+  const activeAccountIds = new Set(db.users.map((user) => user.accountId));
   return db.accounts
     .map((account) => ({
       id: account.id,
@@ -204,7 +218,7 @@ function listAccounts() {
     .sort((a, b) => a.displayName.localeCompare(b.displayName));
 }
 
-async function authenticateAccount({ name, accessCode, adminCode }) {
+async function authenticateAccount(db, { name, accessCode, adminCode }) {
   const normalizedAdminCode = cleanCode(adminCode);
   const normalizedAccessCode = cleanCode(accessCode);
   const adminLogin = normalizedAdminCode === ADMIN_CODE;
@@ -228,7 +242,6 @@ async function authenticateAccount({ name, accessCode, adminCode }) {
     existing.password = credential;
     existing.role = adminLogin || existing.role === "admin" ? "admin" : "member";
     existing.lastLoginAt = nowIso();
-    await saveDb();
     return existing;
   }
 
@@ -245,7 +258,6 @@ async function authenticateAccount({ name, accessCode, adminCode }) {
     lastLoginAt: nowIso()
   };
   db.accounts.push(account);
-  await saveDb();
   return account;
 }
 
@@ -273,24 +285,13 @@ async function serveStatic(req, res) {
 const server = createServer(async (req, res) => {
   try {
     const url = new URL(req.url, `http://${req.headers.host}`);
+    const db = await loadDb();
 
     if (req.method === "GET" && url.pathname === "/api/state") {
       getSessionId(req, res);
-      sendJson(res, 200, snapshot());
-      return;
-    }
-
-    if (req.method === "GET" && url.pathname === "/api/events") {
-      getSessionId(req, res);
-      res.writeHead(200, {
-        "Content-Type": "text/event-stream; charset=utf-8",
-        "Cache-Control": "no-cache, no-transform",
-        Connection: "keep-alive",
-        "X-Accel-Buffering": "no"
-      });
-      res.write(`event: state\ndata: ${JSON.stringify(snapshot())}\n\n`);
-      clients.add(res);
-      req.on("close", () => clients.delete(res));
+      pruneUsers(db);
+      await saveDb(db);
+      sendJson(res, 200, snapshot(db));
       return;
     }
 
@@ -306,7 +307,7 @@ const server = createServer(async (req, res) => {
 
       let account;
       try {
-        account = await authenticateAccount({
+        account = await authenticateAccount(db, {
           name,
           accessCode: body.accessCode,
           adminCode: body.adminCode
@@ -316,13 +317,13 @@ const server = createServer(async (req, res) => {
         return;
       }
 
-      const existing = users.get(sid);
-      if (!existing && activeUsers().length >= MAX_USERS) {
-        sendJson(res, 409, { error: "The lounge is full. Try again when someone leaves.", ...snapshot() });
+      const existing = db.users.find((user) => user.id === sid);
+      if (!existing && activeUsers(db).length >= MAX_USERS) {
+        sendJson(res, 409, { error: "The lounge is full. Try again when someone leaves.", ...snapshot(db) });
         return;
       }
 
-      users.set(sid, {
+      const nextUser = {
         id: sid,
         accountId: account.id,
         name,
@@ -331,66 +332,67 @@ const server = createServer(async (req, res) => {
         silenced: Boolean(account.silenced),
         joinedAt: existing?.joinedAt || Date.now(),
         lastSeen: Date.now()
-      });
+      };
+      db.users = db.users.filter((user) => user.id !== sid);
+      db.users.push(nextUser);
 
       if (!existing) {
-        addSystemMessage(`${name} joined.`);
+        addSystemMessage(db, `${name} joined.`);
       }
 
-      broadcast("presence", snapshot());
-      sendJson(res, 200, { ...snapshot(), currentUserId: sid, currentRole: account.role });
+      await saveDb(db);
+      sendJson(res, 200, { ...snapshot(db), currentUserId: sid, currentRole: account.role });
       return;
     }
 
     if (req.method === "GET" && url.pathname === "/api/admin/accounts") {
       const sid = getSessionId(req, res);
-      if (!isAdmin(sid)) {
+      if (!isAdmin(db, sid)) {
         sendJson(res, 403, { error: "Admin access is required." });
         return;
       }
 
-      sendJson(res, 200, { accounts: listAccounts() });
+      sendJson(res, 200, { accounts: listAccounts(db) });
       return;
     }
 
     if (req.method === "POST" && url.pathname === "/api/admin/remove-user") {
       const sid = getSessionId(req, res);
-      if (!isAdmin(sid)) {
+      if (!isAdmin(db, sid)) {
         sendJson(res, 403, { error: "Admin access is required." });
         return;
       }
 
       const body = await readJson(req);
-      const user = users.get(String(body.userId || ""));
+      const user = db.users.find((entry) => entry.id === String(body.userId || ""));
       if (!user) {
         sendJson(res, 404, { error: "User is no longer online." });
         return;
       }
 
-      users.delete(user.id);
-      addSystemMessage(`${user.name} was removed by admin.`);
-      broadcast("presence", snapshot());
-      sendJson(res, 200, snapshot());
+      db.users = db.users.filter((entry) => entry.id !== user.id);
+      addSystemMessage(db, `${user.name} was removed by admin.`);
+      await saveDb(db);
+      sendJson(res, 200, snapshot(db));
       return;
     }
 
     if (req.method === "POST" && url.pathname === "/api/admin/update-account") {
       const sid = getSessionId(req, res);
-      if (!isAdmin(sid)) {
+      if (!isAdmin(db, sid)) {
         sendJson(res, 403, { error: "Admin access is required." });
         return;
       }
 
       const body = await readJson(req);
-      const accountId = String(body.accountId || "");
-      const account = db.accounts.find((entry) => entry.id === accountId);
+      const account = db.accounts.find((entry) => entry.id === String(body.accountId || ""));
       if (!account) {
         sendJson(res, 404, { error: "Account was not found." });
         return;
       }
 
-      const currentAccountId = users.get(sid)?.accountId;
-      if (accountId === currentAccountId && body.silenced === true) {
+      const currentAccountId = db.users.find((user) => user.id === sid)?.accountId;
+      if (account.id === currentAccountId && body.silenced === true) {
         sendJson(res, 400, { error: "Admin cannot silence the active admin account." });
         return;
       }
@@ -402,7 +404,7 @@ const server = createServer(async (req, res) => {
         account.silenced = body.silenced;
       }
 
-      for (const user of users.values()) {
+      for (const user of db.users) {
         if (user.accountId === account.id) {
           user.muted = Boolean(account.muted);
           user.silenced = Boolean(account.silenced);
@@ -410,29 +412,24 @@ const server = createServer(async (req, res) => {
       }
 
       if (account.silenced) {
-        for (const [userSid, user] of users) {
-          if (user.accountId === account.id && user.accountId !== currentAccountId) {
-            users.delete(userSid);
-          }
-        }
+        db.users = db.users.filter((user) => user.accountId !== account.id || user.accountId === currentAccountId);
       }
 
-      await saveDb();
-      broadcast("presence", snapshot());
-      sendJson(res, 200, { ...snapshot(), accounts: listAccounts() });
+      await saveDb(db);
+      sendJson(res, 200, { ...snapshot(db), accounts: listAccounts(db) });
       return;
     }
 
     if (req.method === "POST" && url.pathname === "/api/admin/remove-account") {
       const sid = getSessionId(req, res);
-      if (!isAdmin(sid)) {
+      if (!isAdmin(db, sid)) {
         sendJson(res, 403, { error: "Admin access is required." });
         return;
       }
 
       const body = await readJson(req);
       const accountId = String(body.accountId || "");
-      const currentAccountId = users.get(sid)?.accountId;
+      const currentAccountId = db.users.find((user) => user.id === sid)?.accountId;
       if (accountId === currentAccountId) {
         sendJson(res, 400, { error: "Admin cannot remove the active admin account." });
         return;
@@ -445,31 +442,27 @@ const server = createServer(async (req, res) => {
       }
 
       db.accounts = db.accounts.filter((entry) => entry.id !== accountId);
-      for (const [userSid, user] of users) {
-        if (user.accountId === accountId) {
-          users.delete(userSid);
-        }
-      }
-      await saveDb();
-      addSystemMessage(`${account.displayName}'s account was removed by admin.`);
-      broadcast("presence", snapshot());
-      sendJson(res, 200, { ...snapshot(), accounts: listAccounts() });
+      db.users = db.users.filter((user) => user.accountId !== accountId);
+      addSystemMessage(db, `${account.displayName}'s account was removed by admin.`);
+      await saveDb(db);
+      sendJson(res, 200, { ...snapshot(db), accounts: listAccounts(db) });
       return;
     }
 
     if (req.method === "POST" && url.pathname === "/api/heartbeat") {
       const sid = getSessionId(req, res);
-      const user = users.get(sid);
+      const user = db.users.find((entry) => entry.id === sid);
       if (user) {
         user.lastSeen = Date.now();
       }
-      sendJson(res, 200, snapshot());
+      await saveDb(db);
+      sendJson(res, 200, snapshot(db));
       return;
     }
 
     if (req.method === "POST" && url.pathname === "/api/message") {
       const sid = getSessionId(req, res);
-      const user = users.get(sid);
+      const user = db.users.find((entry) => entry.id === sid);
       if (!user) {
         sendJson(res, 401, { error: "Join the lounge before sending messages." });
         return;
@@ -491,30 +484,29 @@ const server = createServer(async (req, res) => {
       }
 
       user.lastSeen = Date.now();
-      const message = {
+      db.messages.push({
         id: crypto.randomUUID(),
         type: "chat",
         userId: user.id,
         userName: user.name,
         text,
         createdAt: nowIso()
-      };
-      messages.push(message);
-      messages.splice(0, Math.max(0, messages.length - MESSAGE_LIMIT));
-      broadcast("message", message);
-      sendJson(res, 201, message);
+      });
+      db.messages.splice(0, Math.max(0, db.messages.length - MESSAGE_LIMIT));
+      await saveDb(db);
+      sendJson(res, 201, db.messages.at(-1));
       return;
     }
 
     if (req.method === "POST" && url.pathname === "/api/leave") {
       const sid = getSessionId(req, res);
-      const user = users.get(sid);
+      const user = db.users.find((entry) => entry.id === sid);
       if (user) {
-        users.delete(sid);
-        addSystemMessage(`${user.name} left.`);
-        broadcast("presence", snapshot());
+        db.users = db.users.filter((entry) => entry.id !== sid);
+        addSystemMessage(db, `${user.name} left.`);
       }
-      sendJson(res, 200, snapshot());
+      await saveDb(db);
+      sendJson(res, 200, snapshot(db));
       return;
     }
 
@@ -529,15 +521,7 @@ const server = createServer(async (req, res) => {
   }
 });
 
-setInterval(() => {
-  const before = users.size;
-  activeUsers();
-  if (users.size !== before) {
-    broadcast("presence", snapshot());
-  }
-}, 10_000).unref();
-
-await loadDb();
+await ensureSchema();
 
 server.listen(PORT, () => {
   console.log(`Lounge chat running at http://localhost:${PORT}`);

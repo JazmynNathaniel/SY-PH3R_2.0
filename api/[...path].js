@@ -1,15 +1,11 @@
 import crypto from "node:crypto";
 import "dotenv/config";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import path from "node:path";
 
 const MAX_USERS = 6;
 const ADMIN_CODE = process.env.ADMIN_CODE || "082368";
 const USER_TTL_MS = 45_000;
 const MESSAGE_LIMIT = 100;
 const DB_KEY = process.env.DB_KEY || "lounge";
-const dataDir = process.env.DATA_DIR || path.join(process.cwd(), "data");
-const dbPath = path.join(dataDir, "db.json");
 let sqlClient = null;
 
 const defaultDb = {
@@ -73,7 +69,7 @@ function databaseUrl() {
 
 async function getSql() {
   if (!databaseUrl()) {
-    return null;
+    throw new Error("DATABASE_URL or POSTGRES_URL is required for Neon-backed storage.");
   }
 
   if (!sqlClient) {
@@ -110,40 +106,21 @@ function normalizeDb(value) {
 
 async function loadDb() {
   const sql = await getSql();
-  if (sql) {
-    await ensureSchema(sql);
-    const rows = await sql`SELECT data FROM app_state WHERE key = ${DB_KEY} LIMIT 1`;
-    return normalizeDb(rows[0]?.data || defaultDb);
-  }
-
-  await mkdir(dataDir, { recursive: true });
-  try {
-    return normalizeDb(JSON.parse(await readFile(dbPath, "utf8")));
-  } catch (error) {
-    if (error.code !== "ENOENT") {
-      throw error;
-    }
-    await saveDb(defaultDb);
-    return normalizeDb(defaultDb);
-  }
+  await ensureSchema(sql);
+  const rows = await sql`SELECT data FROM app_state WHERE key = ${DB_KEY} LIMIT 1`;
+  return normalizeDb(rows[0]?.data || defaultDb);
 }
 
 async function saveDb(db) {
   const body = JSON.stringify(normalizeDb(db));
   const sql = await getSql();
-  if (sql) {
-    await ensureSchema(sql);
-    await sql`
-      INSERT INTO app_state (key, data, updated_at)
-      VALUES (${DB_KEY}, ${body}::jsonb, NOW())
-      ON CONFLICT (key)
-      DO UPDATE SET data = EXCLUDED.data, updated_at = NOW()
-    `;
-    return;
-  }
-
-  await mkdir(dataDir, { recursive: true });
-  await writeFile(dbPath, `${JSON.stringify(JSON.parse(body), null, 2)}\n`);
+  await ensureSchema(sql);
+  await sql`
+    INSERT INTO app_state (key, data, updated_at)
+    VALUES (${DB_KEY}, ${body}::jsonb, NOW())
+    ON CONFLICT (key)
+    DO UPDATE SET data = EXCLUDED.data, updated_at = NOW()
+  `;
 }
 
 function cleanName(value) {

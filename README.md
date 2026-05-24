@@ -1,32 +1,41 @@
-# Lounge Chat
+# SY-PH3R Lounge Chat
 
-A small chat application designed for a private room with a hard maximum of 5 active users.
+Private six-person chat app with profile login, admin account controls, theme selection, animated background, and notification sounds.
 
 ## Architecture
 
-- `server.js` is the backend and static file server.
-- `public/index.html`, `public/styles.css`, and `public/app.js` are the browser client.
-- The browser receives live updates with Server-Sent Events from `GET /api/events`.
-- Messages are sent with `POST /api/message`.
-- Users join with `POST /api/join`, leave with `POST /api/leave`, and stay active with `POST /api/heartbeat`.
-- State is intentionally in memory for this first scaffold: active users, recent messages, and connected event streams.
+- `public/` contains the static browser client.
+- `server.js` runs the local Node server.
+- `api/[...path].js` provides the Vercel serverless API.
+- Neon Postgres stores app state in the `app_state` table as JSONB.
+- The browser polls `GET /api/state` for presence and message updates.
 
-## 5-user limit
+## Environment
 
-The cap is enforced server-side in `POST /api/join`.
-
-- Returning sessions can rejoin without consuming another slot.
-- New sessions are rejected with `409 Conflict` once 5 active users are present.
-- A user is considered inactive after 45 seconds without heartbeat and is removed from the active list.
-
-## Run
+Set one Neon connection string:
 
 ```powershell
+DATABASE_URL="postgresql://user:password@host/db?sslmode=require"
+```
+
+Optional:
+
+```powershell
+ADMIN_CODE="082368"
+DB_KEY="lounge"
+```
+
+Local `.env` files are loaded with `dotenv` and ignored by Git.
+
+## Run Locally
+
+```powershell
+npm install
 node server.js
 ```
 
 Open `http://localhost:3000`.
 
-## Next architecture step
+## Deploy On Vercel
 
-If this needs persistence later, keep the public API stable and replace the in-memory maps with a small database-backed room/session store. For a 5-user lounge, SQLite is enough unless deployment requires a managed database.
+Set `DATABASE_URL` or `POSTGRES_URL` in the Vercel project environment. The Neon table is created automatically on first API/server request.
