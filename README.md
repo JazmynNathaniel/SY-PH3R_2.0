@@ -32,10 +32,18 @@ Local `.env` files are loaded with `dotenv` and ignored by Git.
 
 ```powershell
 npm install
-node server.js
+npm run dev
 ```
 
 Open `http://localhost:3000`.
+
+## Build
+
+```powershell
+npm run build
+```
+
+This app serves static browser files directly, so the build step validates the server, Vercel API handler, and browser script syntax.
 
 ## Deploy On Vercel
 
