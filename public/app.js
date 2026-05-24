@@ -195,10 +195,11 @@ async function refreshAdminAccounts() {
           <div class="account-card-main">
             <span>${escapeText(account.displayName)}</span>
             <code>username: ${escapeText(account.username || account.displayName)}</code>
-            <code>password: ${escapeText(account.password || "")}</code>
+            <small>password: confidential${account.lastPasswordResetAt ? ` / reset ${escapeText(new Date(account.lastPasswordResetAt).toLocaleString())}` : ""}</small>
             <small>${status.map(escapeText).join(" / ")}</small>
           </div>
           <div class="account-actions">
+            <button type="button" data-reset-password="${escapeText(account.id)}">Reset Password</button>
             <button type="button" data-toggle-muted="${escapeText(account.id)}" data-next-muted="${account.muted ? "false" : "true"}">
               ${account.muted ? "Unmute" : "Mute"}
             </button>
@@ -367,10 +368,27 @@ adminUserList.addEventListener("click", async (event) => {
 
 adminDashboardList.addEventListener("click", async (event) => {
   const removeButton = event.target.closest("[data-remove-account]");
+  const resetButton = event.target.closest("[data-reset-password]");
   const muteButton = event.target.closest("[data-toggle-muted]");
   const silenceButton = event.target.closest("[data-toggle-silenced]");
 
   try {
+    if (resetButton && !resetButton.disabled) {
+      const password = window.prompt("Enter a temporary password for this account:");
+      if (!password) {
+        return;
+      }
+
+      const state = await api("/api/admin/reset-password", {
+        method: "POST",
+        body: JSON.stringify({ accountId: resetButton.dataset.resetPassword, password })
+      });
+      renderState(state);
+      await refreshAdminAccounts();
+      playTone("admin");
+      return;
+    }
+
     if (removeButton && !removeButton.disabled) {
       const state = await api("/api/admin/remove-account", {
         method: "POST",

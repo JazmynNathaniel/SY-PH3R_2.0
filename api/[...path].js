@@ -98,7 +98,11 @@ function normalizeDb(value) {
   for (const account of db.accounts) {
     account.muted = Boolean(account.muted);
     account.silenced = Boolean(account.silenced);
-    account.password = String(account.password || "");
+    account.lastPasswordResetAt = account.lastPasswordResetAt || null;
+    if (!account.credentialHash && account.password) {
+      account.credentialHash = hashCredential(String(account.password));
+    }
+    delete account.password;
   }
 
   return db;
@@ -209,13 +213,13 @@ function listAccounts(db) {
       id: account.id,
       username: account.nameKey,
       displayName: account.displayName,
-      password: account.password || "",
       role: account.role,
       muted: Boolean(account.muted),
       silenced: Boolean(account.silenced),
       active: activeAccountIds.has(account.id),
       createdAt: account.createdAt,
-      lastLoginAt: account.lastLoginAt
+      lastLoginAt: account.lastLoginAt,
+      lastPasswordResetAt: account.lastPasswordResetAt
     }))
     .sort((a, b) => a.displayName.localeCompare(b.displayName));
 }
@@ -241,7 +245,6 @@ async function authenticateAccount(db, { name, accessCode, adminCode }) {
     }
 
     existing.displayName = name;
-    existing.password = credential;
     existing.role = adminLogin || existing.role === "admin" ? "admin" : "member";
     existing.lastLoginAt = nowIso();
     return existing;
@@ -251,13 +254,13 @@ async function authenticateAccount(db, { name, accessCode, adminCode }) {
     id: crypto.randomUUID(),
     nameKey: key,
     displayName: name,
-    password: credential,
     role: adminLogin ? "admin" : "member",
     muted: false,
     silenced: false,
     credentialHash: hashCredential(credential),
     createdAt: nowIso(),
-    lastLoginAt: nowIso()
+    lastLoginAt: nowIso(),
+    lastPasswordResetAt: null
   };
   db.accounts.push(account);
   return account;
@@ -394,6 +397,34 @@ export default async function handler(req, res) {
       if (account.silenced) {
         db.users = db.users.filter((user) => user.accountId !== account.id || user.accountId === currentAccountId);
       }
+
+      await saveDb(db);
+      sendJson(res, 200, { ...snapshot(db), accounts: listAccounts(db) });
+      return;
+    }
+
+    if (req.method === "POST" && pathname === "/admin/reset-password") {
+      const sid = getSessionId(req, res);
+      if (!isAdmin(db, sid)) {
+        sendJson(res, 403, { error: "Admin access is required." });
+        return;
+      }
+
+      const body = await readJson(req);
+      const account = db.accounts.find((entry) => entry.id === String(body.accountId || ""));
+      const nextPassword = cleanCode(body.password);
+      if (!account) {
+        sendJson(res, 404, { error: "Account was not found." });
+        return;
+      }
+      if (!nextPassword) {
+        sendJson(res, 400, { error: "Enter a temporary password." });
+        return;
+      }
+
+      account.credentialHash = hashCredential(nextPassword);
+      account.lastPasswordResetAt = nowIso();
+      delete account.password;
 
       await saveDb(db);
       sendJson(res, 200, { ...snapshot(db), accounts: listAccounts(db) });

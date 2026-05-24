@@ -1,6 +1,6 @@
 # SY-PH3R Lounge Chat
 
-Private six-person chat app with profile login, admin account controls, theme selection, animated background, and notification sounds.
+Private six-person chat app with profile login, confidential credentials, admin account controls, theme selection, animated background, and notification sounds.
 
 ## Architecture
 
@@ -8,6 +8,7 @@ Private six-person chat app with profile login, admin account controls, theme se
 - `server.js` runs the local Node server.
 - `api/[...path].js` provides the Vercel serverless API.
 - Neon Postgres stores app state in the `app_state` table as JSONB.
+- Profile passwords are stored as salted scrypt hashes only; admins can reset passwords but cannot view them.
 - The browser polls `GET /api/state` for presence and message updates.
 
 ## Environment
