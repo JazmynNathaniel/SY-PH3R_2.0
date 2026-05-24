@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>SY-PH3R</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <div id="binary-backdrop" class="binary-backdrop" aria-hidden="true"></div>
+    <main class="shell">
+      <section class="room">
+        <header class="topbar">
+          <div>
+            <p class="eyebrow">Private lounge</p>
+            <h1>SY-PH3R</h1>
+          </div>
+          <div class="capacity" aria-live="polite">
+            <strong id="active-count">0</strong>
+            <span id="max-count">/ 6 online</span>
+          </div>
+        </header>
+
+        <section id="join-panel" class="join-panel">
+          <form id="join-form" class="join-form">
+            <label for="name">Display name</label>
+            <div class="join-row">
+              <input id="name" name="name" maxlength="24" autocomplete="name" required />
+              <button type="submit">Join</button>
+            </div>
+            <details class="admin-access">
+              <summary>Admin profile</summary>
+              <label for="admin-code">Admin code</label>
+              <input id="admin-code" name="admin-code" type="password" autocomplete="off" />
+            </details>
+            <p id="join-error" class="error" role="alert"></p>
+          </form>
+        </section>
+
+        <section id="chat-panel" class="chat-panel" hidden>
+          <ol id="messages" class="messages" aria-live="polite"></ol>
+          <form id="message-form" class="message-form">
+            <input id="message" name="message" maxlength="500" autocomplete="off" placeholder="Message the lounge" />
+            <button type="submit">Send</button>
+            <button id="leave-button" type="button" class="secondary">Leave</button>
+          </form>
+        </section>
+      </section>
+
+      <aside class="sidebar">
+        <section class="settings-panel" aria-label="Display settings">
+          <h2>Display</h2>
+          <label for="mode-select">Mode</label>
+          <select id="mode-select">
+            <option value="dark">Dark</option>
+            <option value="light">Light</option>
+          </select>
+          <label for="theme-select">Signal color</label>
+          <select id="theme-select">
+            <option value="emerald-static">Emerald Static</option>
+            <option value="signal-core">Signal Core</option>
+            <option value="ghost-terminal">Ghost Terminal</option>
+            <option value="gridline">Gridline</option>
+            <option value="blacksite">Blacksite</option>
+            <option value="cipher-pulse">Cipher Pulse</option>
+            <option value="runner">Runner</option>
+            <option value="stealth-node">Stealth Node</option>
+          </select>
+        </section>
+
+        <section class="online-panel">
+          <h2>Online</h2>
+          <ul id="user-list" class="user-list"></ul>
+        </section>
+
+        <section id="admin-panel" class="admin-panel" hidden>
+          <h2>Admin</h2>
+          <ul id="admin-user-list" class="admin-user-list"></ul>
+        </section>
+      </aside>
+    </main>
+
+    <script src="/app.js" type="module"></script>
+  </body>
+</html>
