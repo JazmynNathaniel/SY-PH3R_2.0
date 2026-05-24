@@ -28,10 +28,12 @@
               <input id="name" name="name" maxlength="24" autocomplete="name" required />
               <button type="submit">Join</button>
             </div>
+            <label for="access-code">Access code</label>
+            <input id="access-code" name="access-code" type="password" autocomplete="current-password" />
             <details class="admin-access">
               <summary>Admin profile</summary>
               <label for="admin-code">Admin code</label>
-              <input id="admin-code" name="admin-code" type="password" autocomplete="off" />
+              <input id="admin-code" name="admin-code" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off" />
             </details>
             <p id="join-error" class="error" role="alert"></p>
           </form>
@@ -44,6 +46,17 @@
             <button type="submit">Send</button>
             <button id="leave-button" type="button" class="secondary">Leave</button>
           </form>
+        </section>
+
+        <section id="admin-dashboard" class="admin-dashboard" hidden>
+          <div class="admin-dashboard-header">
+            <div>
+              <p class="eyebrow">Admin console</p>
+              <h2>Account Control</h2>
+            </div>
+            <button id="admin-leave-button" type="button" class="secondary">Leave</button>
+          </div>
+          <ul id="admin-dashboard-list" class="account-grid" aria-live="polite"></ul>
         </section>
       </section>
 
@@ -75,6 +88,7 @@
 
         <section id="admin-panel" class="admin-panel" hidden>
           <h2>Admin</h2>
+          <p class="panel-note">Online users</p>
           <ul id="admin-user-list" class="admin-user-list"></ul>
         </section>
       </aside>

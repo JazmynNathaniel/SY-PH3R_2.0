@@ -1,9 +1,12 @@
 const joinPanel = document.querySelector("#join-panel");
 const chatPanel = document.querySelector("#chat-panel");
+const adminDashboard = document.querySelector("#admin-dashboard");
 const joinForm = document.querySelector("#join-form");
 const messageForm = document.querySelector("#message-form");
 const leaveButton = document.querySelector("#leave-button");
+const adminLeaveButton = document.querySelector("#admin-leave-button");
 const nameInput = document.querySelector("#name");
+const accessCodeInput = document.querySelector("#access-code");
 const adminCodeInput = document.querySelector("#admin-code");
 const messageInput = document.querySelector("#message");
 const joinError = document.querySelector("#join-error");
@@ -12,6 +15,7 @@ const maxCount = document.querySelector("#max-count");
 const userList = document.querySelector("#user-list");
 const adminPanel = document.querySelector("#admin-panel");
 const adminUserList = document.querySelector("#admin-user-list");
+const adminDashboardList = document.querySelector("#admin-dashboard-list");
 const messages = document.querySelector("#messages");
 const modeSelect = document.querySelector("#mode-select");
 const themeSelect = document.querySelector("#theme-select");
@@ -87,6 +91,71 @@ async function api(path, options = {}) {
   return data;
 }
 
+async function refreshAdminAccounts() {
+  if (currentRole !== "admin") {
+    adminDashboardList.innerHTML = "";
+    return;
+  }
+
+  try {
+    const data = await api("/api/admin/accounts");
+    adminDashboardList.innerHTML = data.accounts
+      .map((account) => {
+        const status = [
+          account.active ? "Online" : "Offline",
+          account.role === "admin" ? "Admin" : "Member",
+          account.muted ? "Muted" : "Can chat",
+          account.silenced ? "Silenced" : "Visible"
+        ];
+        return `<li class="account-card">
+          <div class="account-card-main">
+            <span>${escapeText(account.displayName)}</span>
+            <small>${status.map(escapeText).join(" / ")}</small>
+          </div>
+          <div class="account-actions">
+            <button type="button" data-toggle-muted="${escapeText(account.id)}" data-next-muted="${account.muted ? "false" : "true"}">
+              ${account.muted ? "Unmute" : "Mute"}
+            </button>
+            <button type="button" data-toggle-silenced="${escapeText(account.id)}" data-next-silenced="${account.silenced ? "false" : "true"}">
+              ${account.silenced ? "Unsilence" : "Silence"}
+            </button>
+            <button type="button" data-remove-account="${escapeText(account.id)}">Remove</button>
+          </div>
+        </li>`;
+      })
+      .join("");
+  } catch {
+    adminDashboardList.innerHTML = "";
+  }
+}
+
+function showJoinedView() {
+  joinPanel.hidden = true;
+  if (currentRole === "admin") {
+    chatPanel.hidden = true;
+    adminDashboard.hidden = false;
+    refreshAdminAccounts();
+    return;
+  }
+
+  adminDashboard.hidden = true;
+  chatPanel.hidden = false;
+  messageInput.focus();
+}
+
+async function leaveLounge() {
+  await api("/api/leave", { method: "POST", body: "{}" });
+  joined = false;
+  currentUserId = null;
+  currentRole = "member";
+  adminPanel.hidden = true;
+  adminDashboardList.innerHTML = "";
+  adminDashboard.hidden = true;
+  chatPanel.hidden = true;
+  joinPanel.hidden = false;
+  nameInput.focus();
+}
+
 function renderPresence(state) {
   activeCount.textContent = state.activeCount;
   maxCount.textContent = `/ ${state.maxUsers} online`;
@@ -106,6 +175,8 @@ function renderPresence(state) {
       </li>`;
     })
     .join("");
+
+  refreshAdminAccounts();
 }
 
 function appendMessage(message) {
@@ -139,14 +210,12 @@ joinForm.addEventListener("submit", async (event) => {
   try {
     const state = await api("/api/join", {
       method: "POST",
-      body: JSON.stringify({ name: nameInput.value, adminCode: adminCodeInput.value })
+      body: JSON.stringify({ name: nameInput.value, accessCode: accessCodeInput.value, adminCode: adminCodeInput.value })
     });
     joined = true;
     currentUserId = state.currentUserId;
     currentRole = state.currentRole || "member";
-    joinPanel.hidden = true;
-    chatPanel.hidden = false;
-    messageInput.focus();
+    showJoinedView();
     renderState(state);
   } catch (error) {
     joinError.textContent = error.message;
@@ -172,14 +241,11 @@ messageForm.addEventListener("submit", async (event) => {
 });
 
 leaveButton.addEventListener("click", async () => {
-  await api("/api/leave", { method: "POST", body: "{}" });
-  joined = false;
-  currentUserId = null;
-  currentRole = "member";
-  adminPanel.hidden = true;
-  chatPanel.hidden = true;
-  joinPanel.hidden = false;
-  nameInput.focus();
+  await leaveLounge();
+});
+
+adminLeaveButton.addEventListener("click", async () => {
+  await leaveLounge();
 });
 
 adminUserList.addEventListener("click", async (event) => {
@@ -196,6 +262,53 @@ adminUserList.addEventListener("click", async (event) => {
     renderState(state);
   } catch (error) {
     joinError.textContent = error.message;
+  }
+});
+
+adminDashboardList.addEventListener("click", async (event) => {
+  const removeButton = event.target.closest("[data-remove-account]");
+  const muteButton = event.target.closest("[data-toggle-muted]");
+  const silenceButton = event.target.closest("[data-toggle-silenced]");
+
+  try {
+    if (removeButton && !removeButton.disabled) {
+      const state = await api("/api/admin/remove-account", {
+        method: "POST",
+        body: JSON.stringify({ accountId: removeButton.dataset.removeAccount })
+      });
+      renderState(state);
+      await refreshAdminAccounts();
+      return;
+    }
+
+    if (muteButton && !muteButton.disabled) {
+      const state = await api("/api/admin/update-account", {
+        method: "POST",
+        body: JSON.stringify({
+          accountId: muteButton.dataset.toggleMuted,
+          muted: muteButton.dataset.nextMuted === "true"
+        })
+      });
+      renderState(state);
+      await refreshAdminAccounts();
+      return;
+    }
+
+    if (silenceButton && !silenceButton.disabled) {
+      const state = await api("/api/admin/update-account", {
+        method: "POST",
+        body: JSON.stringify({
+          accountId: silenceButton.dataset.toggleSilenced,
+          silenced: silenceButton.dataset.nextSilenced === "true"
+        })
+      });
+      renderState(state);
+      await refreshAdminAccounts();
+      return;
+    }
+  } catch (error) {
+    joinError.textContent = error.message;
+    return;
   }
 });
 
