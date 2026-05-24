@@ -426,9 +426,16 @@ setInterval(() => {
   }
 }, 15_000);
 
-const events = new EventSource("/api/events");
-events.addEventListener("state", (event) => renderState(JSON.parse(event.data)));
-events.addEventListener("presence", (event) => renderPresence(JSON.parse(event.data)));
-events.addEventListener("message", (event) => appendMessage(JSON.parse(event.data)));
+async function refreshState() {
+  try {
+    renderState(await api("/api/state"));
+  } catch {
+    // Keep the current view if a transient serverless request fails.
+  }
+}
 
-api("/api/state").then(renderState).catch(() => {});
+setInterval(() => {
+  refreshState();
+}, 3_000);
+
+refreshState();
