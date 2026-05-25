@@ -47,8 +47,11 @@
           <ol id="messages" class="messages" aria-live="polite"></ol>
           <form id="message-form" class="message-form">
             <input id="message" name="message" maxlength="500" autocomplete="off" placeholder="Message the lounge" />
+            <input id="media-input" name="media" type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden />
+            <label class="media-button" for="media-input" title="Attach image or GIF">Media</label>
             <button type="submit">Send</button>
             <button id="leave-button" type="button" class="secondary">Leave</button>
+            <small id="media-status" class="media-status" aria-live="polite"></small>
           </form>
         </section>
 

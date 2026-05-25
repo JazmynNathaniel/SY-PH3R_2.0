@@ -9,6 +9,8 @@ const nameInput = document.querySelector("#name");
 const accessCodeInput = document.querySelector("#access-code");
 const adminCodeInput = document.querySelector("#admin-code");
 const messageInput = document.querySelector("#message");
+const mediaInput = document.querySelector("#media-input");
+const mediaStatus = document.querySelector("#media-status");
 const joinError = document.querySelector("#join-error");
 const activeCount = document.querySelector("#active-count");
 const maxCount = document.querySelector("#max-count");
@@ -35,6 +37,8 @@ const savedMode = localStorage.getItem("lounge-mode") || "dark";
 const savedTheme = themeIds.has(localStorage.getItem("lounge-theme")) ? localStorage.getItem("lounge-theme") : "emerald-static";
 const savedSoundEnabled = localStorage.getItem("lounge-sound-enabled") === "true";
 const savedSoundVolume = localStorage.getItem("lounge-sound-volume") || "45";
+const maxMediaBytes = 750_000;
+const allowedMediaTypes = new Set(["image/gif", "image/jpeg", "image/png", "image/webp"]);
 
 function applyPreferences() {
   document.documentElement.dataset.mode = modeSelect.value;
@@ -175,6 +179,58 @@ async function api(path, options = {}) {
   return data;
 }
 
+function selectedMediaFile() {
+  return mediaInput.files?.[0] || null;
+}
+
+function updateMediaStatus() {
+  const file = selectedMediaFile();
+  if (!file) {
+    mediaStatus.textContent = "";
+    return;
+  }
+
+  if (!allowedMediaTypes.has(file.type)) {
+    mediaStatus.textContent = "Unsupported media type";
+    return;
+  }
+
+  if (file.size > maxMediaBytes) {
+    mediaStatus.textContent = "Image must be 750 KB or smaller";
+    return;
+  }
+
+  mediaStatus.textContent = file.name;
+}
+
+function readMediaFile(file) {
+  return new Promise((resolve, reject) => {
+    if (!file) {
+      resolve(null);
+      return;
+    }
+    if (!allowedMediaTypes.has(file.type)) {
+      reject(new Error("Only GIF, JPG, PNG, and WEBP images can be posted."));
+      return;
+    }
+    if (file.size > maxMediaBytes) {
+      reject(new Error("Images must be 750 KB or smaller."));
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.addEventListener("load", () => {
+      resolve({
+        type: file.type,
+        name: file.name,
+        dataUrl: reader.result
+      });
+    });
+    reader.addEventListener("error", () => reject(new Error("The selected image could not be read.")));
+    reader.readAsDataURL(file);
+  });
+}
+
 async function refreshAdminAccounts() {
   if (currentRole !== "admin") {
     adminDashboardList.innerHTML = "";
@@ -278,7 +334,11 @@ function appendMessage(message) {
   if (message.type === "system") {
     item.innerHTML = `<p>${escapeText(message.text)}</p>`;
   } else {
-    item.innerHTML = `<strong>${escapeText(message.userName)}</strong><p>${escapeText(message.text)}</p>`;
+    const text = message.text ? `<p>${escapeText(message.text)}</p>` : "";
+    const media = message.media
+      ? `<img class="message-media" src="${escapeText(message.media.dataUrl)}" alt="${escapeText(message.media.name || "Shared image")}" loading="lazy" />`
+      : "";
+    item.innerHTML = `<strong>${escapeText(message.userName)}</strong>${text}${media}`;
   }
 
   messages.append(item);
@@ -323,21 +383,27 @@ joinForm.addEventListener("submit", async (event) => {
 messageForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   const text = messageInput.value.trim();
-  if (!text) {
+  const file = selectedMediaFile();
+  if (!text && !file) {
     return;
   }
 
-  messageInput.value = "";
   try {
+    const media = await readMediaFile(file);
+    messageInput.value = "";
+    mediaInput.value = "";
+    updateMediaStatus();
     await api("/api/message", {
       method: "POST",
-      body: JSON.stringify({ text })
+      body: JSON.stringify({ text, media })
     });
   } catch (error) {
     joinError.textContent = error.message;
     playTone("error");
   }
 });
+
+mediaInput.addEventListener("change", updateMediaStatus);
 
 leaveButton.addEventListener("click", async () => {
   await leaveLounge();

@@ -423,7 +423,8 @@ body::after {
 
 button,
 input,
-select {
+select,
+.media-button {
   font: inherit;
 }
 
@@ -610,7 +611,11 @@ select:focus {
   box-shadow: 0 0 0 1px rgba(var(--accent-primary-rgb), 0.18), 0 0 22px rgba(var(--accent-primary-rgb), 0.08);
 }
 
-button {
+button,
+.media-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   min-height: 44px;
   border: 1px solid var(--button-border);
   border-radius: 18px;
@@ -626,7 +631,8 @@ button {
   transition: border-color 160ms ease, background-color 160ms ease, box-shadow 160ms ease, transform 160ms ease;
 }
 
-button:hover {
+button:hover,
+.media-button:hover {
   border-color: var(--button-hover-border);
   box-shadow: 0 0 20px var(--button-glow);
   transform: translateY(-1px);
@@ -800,11 +806,27 @@ button.secondary {
   margin: 0;
 }
 
+.message-media {
+  display: block;
+  width: min(360px, 100%);
+  max-height: 320px;
+  margin-top: 9px;
+  border: 1px solid rgba(var(--accent-primary-rgb), 0.18);
+  border-radius: 16px;
+  background: rgba(0, 0, 0, 0.2);
+  object-fit: contain;
+}
+
 .message-form {
-  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
   padding: 16px;
   border-top: 1px solid var(--border);
   background: var(--panel-quiet);
+}
+
+.media-status {
+  grid-column: 1 / -1;
+  min-height: 0;
 }
 
 .sidebar {

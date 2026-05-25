@@ -14,8 +14,10 @@ const MAX_USERS = 6;
 const ADMIN_CODE = process.env.ADMIN_CODE || "082368";
 const USER_TTL_MS = 45_000;
 const MESSAGE_LIMIT = 100;
+const MAX_MEDIA_BYTES = 750_000;
 const DB_KEY = process.env.DB_KEY || "lounge";
 const DATABASE_URL = process.env.DATABASE_URL || process.env.POSTGRES_URL;
+const ALLOWED_MEDIA_TYPES = new Set(["image/gif", "image/jpeg", "image/png", "image/webp"]);
 
 if (!DATABASE_URL) {
   throw new Error("DATABASE_URL or POSTGRES_URL is required for Neon-backed storage.");
@@ -136,6 +138,35 @@ function cleanMessage(value) {
   return String(value || "")
     .trim()
     .slice(0, 500);
+}
+
+function cleanMediaAttachment(value) {
+  if (!value) {
+    return null;
+  }
+
+  const type = String(value.type || "").toLowerCase();
+  const dataUrl = String(value.dataUrl || "");
+  if (!ALLOWED_MEDIA_TYPES.has(type)) {
+    throw Object.assign(new Error("Only GIF, JPG, PNG, and WEBP images can be posted."), { status: 400 });
+  }
+
+  const match = dataUrl.match(/^data:(image\/(?:gif|jpeg|png|webp));base64,([a-z0-9+/=]+)$/i);
+  if (!match || match[1].toLowerCase() !== type) {
+    throw Object.assign(new Error("The selected image could not be read."), { status: 400 });
+  }
+
+  const size = Buffer.from(match[2], "base64").length;
+  if (size > MAX_MEDIA_BYTES) {
+    throw Object.assign(new Error("Images must be 750 KB or smaller."), { status: 413 });
+  }
+
+  return {
+    type,
+    dataUrl,
+    name: String(value.name || "attachment").trim().slice(0, 80),
+    size
+  };
 }
 
 function cleanCode(value) {
@@ -509,8 +540,16 @@ const server = createServer(async (req, res) => {
 
       const body = await readJson(req);
       const text = cleanMessage(body.text);
-      if (!text) {
-        sendJson(res, 400, { error: "Message cannot be empty." });
+      let media = null;
+      try {
+        media = cleanMediaAttachment(body.media);
+      } catch (error) {
+        sendJson(res, error.status || 400, { error: error.message });
+        return;
+      }
+
+      if (!text && !media) {
+        sendJson(res, 400, { error: "Message or image is required." });
         return;
       }
 
@@ -521,6 +560,7 @@ const server = createServer(async (req, res) => {
         userId: user.id,
         userName: user.name,
         text,
+        media,
         createdAt: nowIso()
       });
       db.messages.splice(0, Math.max(0, db.messages.length - MESSAGE_LIMIT));
@@ -548,7 +588,8 @@ const server = createServer(async (req, res) => {
 
     sendJson(res, 405, { error: "Method not allowed." });
   } catch (error) {
-    sendJson(res, 500, { error: "Unexpected server error." });
+    console.error(error);
+    sendJson(res, 500, { error: error.message || "Unexpected server error." });
   }
 });
 
